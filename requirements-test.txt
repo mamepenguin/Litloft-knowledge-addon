@@ -13,3 +13,8 @@ pytest==8.3.5
 pytest-asyncio==0.25.3
 pytest-cov==6.0.0
 coverage==7.15.4
+
+# Render clip goldens the way the core's MarkdownPreview does.
+markdown-it-py==4.3.0
+linkify-it-py==2.2.0
+mdit-py-plugins==0.7.0
