@@ -179,18 +179,26 @@ def _render_text(text: str, entities: list) -> str:
 
     text = _BARE_URL_RE.sub(protect_url, text)
 
-    lines = []
+    lines: list[str] = []
     for line in text.split("\n"):
-        stripped = line.lstrip(" ")
-        line = "\u00a0" * (len(line) - len(stripped)) + _escape_line(stripped)
-        lines.append(line)
+        stripped = line.lstrip(" \t")
+        if not stripped:
+            lines.append("")
+            continue
+        width = len(line[: len(line) - len(stripped)].replace("\t", "    "))
+        indent = "\u00a0" * width
+        if indent and (not lines or lines[-1] == ""):
+            # markdown-it trims U+00A0 from the start of a paragraph, but not
+            # an entity, which it decodes only after the trim.
+            indent = "&nbsp;" + indent[1:]
+        lines.append(indent + _escape_line(stripped))
 
     parts: list[str] = []
     for index, line in enumerate(lines):
         parts.append(line)
         if index + 1 < len(lines):
             following = lines[index + 1]
-            if line.strip(" \u00a0") == "" or following.strip(" \u00a0") == "":
+            if line == "" or following == "":
                 parts.append("\n")
             else:
                 parts.append("  \n")

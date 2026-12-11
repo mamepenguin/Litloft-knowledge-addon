@@ -592,6 +592,9 @@ _LITERAL_TEXTS = [
     "本文\n    四字下げ\n  二字下げ",
     "行1\n行2\n\n行3",
     "行1\n\n\n\n行2",
+    "行1\n \n行2",
+    "  先頭の字下げ\n次の行",
+    "本文\n\n  段落頭の字下げ\n次の行",
 ]
 
 
@@ -615,6 +618,11 @@ def test_spec_addon_205_i8_line_break_is_two_trailing_spaces():
 def test_spec_addon_205_i8_leading_spaces_are_no_break_spaces():
     md = extract_article(_one_post("本文\n    四字下げ"), ONE_URL).markdown
     assert "\n\u00a0\u00a0\u00a0\u00a0四字下げ" in md
+
+
+def test_spec_addon_205_i8_tab_indent_is_text_not_a_code_block():
+    md = extract_article(_one_post("本文\n\n\tタブ下げ"), ONE_URL).markdown
+    assert _visible(md.strip("\n ")) == "本文\n\n    タブ下げ"
 
 
 def test_spec_addon_205_i8_mentions_and_hashtags_mid_line_are_not_escaped():
