@@ -207,8 +207,9 @@ class ClipWorker:
             # surfaces the paste-HTML retry UI so the user can recover
             # SPA / auth-walled pages manually.
             if len(article.markdown.strip().encode("utf-8")) < _MIN_EXTRACTED_BODY_BYTES:
-                await self._fail(task, "extract: empty article body", permanent=True)
-                return
+                if not (article.vouched and article.markdown.strip()):
+                    await self._fail(task, "extract: empty article body", permanent=True)
+                    return
 
             await self._publish(task, article)
 

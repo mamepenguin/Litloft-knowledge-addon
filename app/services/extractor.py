@@ -48,6 +48,10 @@ def extract_article(html: str, url: str | None = None) -> ExtractedArticle:
             continue
         try:
             article = extractor.extract(html, url or "")
+        except ValueError:
+            # An oversize body is a distinct failure, not "found nothing";
+            # let it propagate instead of retrying the generic pipeline.
+            raise
         except Exception:
             # A site's DOM can change without notice. Degrading to the
             # generic pipeline is always better than failing the clip,
@@ -60,8 +64,11 @@ def extract_article(html: str, url: str | None = None) -> ExtractedArticle:
                 exc_info=True,
             )
             article = None
-        if article is not None and body_bytes(article.markdown) >= MIN_BODY_BYTES:
-            return article
+        if article is not None:
+            if article.vouched and article.markdown.strip():
+                return article
+            if body_bytes(article.markdown) >= MIN_BODY_BYTES:
+                return article
 
     # Generic repairs run here rather than at the top of the function, so
     # site extractors see the document exactly as fetched. See
