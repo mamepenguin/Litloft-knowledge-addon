@@ -802,7 +802,7 @@ def test_spec_addon_205_i7_post_under_100_bytes_is_returned():
 def test_spec_addon_205_body_ceiling_still_applies(monkeypatch):
     monkeypatch.setattr("app.config.CLIP_MAX_BODY_BYTES", 120)
     with pytest.raises(ValueError, match="too large"):
-        extract_article(_fixture("x_long.html"), LONG_URL)
+        extract_article(_page("x_long.html"), LONG_URL)
 
 
 def test_spec_addon_205_i7_short_body_from_another_extractor_is_passed_over():
