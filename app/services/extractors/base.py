@@ -36,6 +36,10 @@ MIN_BODY_BYTES = 100
 class ExtractedArticle:
     title: Optional[str]
     markdown: str
+    # A site extractor that read the body from structured data asks the
+    # dispatcher and the worker to trust it at any non-zero length; an empty
+    # body still falls through.
+    vouched: bool = False
 
 
 class SiteExtractor(Protocol):

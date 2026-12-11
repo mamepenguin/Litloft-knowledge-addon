@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime, timedelta
+from pathlib import Path
 
 import pytest
 
@@ -149,3 +150,70 @@ def test_reclaim_stale_jobs(session_factory):
     tasks = w.reclaim_stale_jobs()
     file_ids = {t.file_id for t in tasks}
     assert file_ids == {"xxx"}
+
+
+# ---------------------------------------------------------------------------
+# The worker's 100-byte floor
+# ---------------------------------------------------------------------------
+
+_FIXTURES = Path(__file__).parent / "fixtures"
+_X_REPLY_URL = "https://x.com/i/status/2131308011285061721"
+
+
+async def _run_one(monkeypatch, session_factory, url, *, page=None, extract=None):
+    job_id = _insert_job(session_factory, url=url)
+
+    async def fake_fetch(u, **kwargs):
+        return FetchResult(u, "text/html; charset=utf-8", page or b"<html></html>")
+
+    monkeypatch.setattr(worker_module, "fetch_html", fake_fetch)
+    if extract is not None:
+        monkeypatch.setattr(worker_module, "extract_article", extract)
+
+    done: list[ExtractedArticle] = []
+    failures: list[str] = []
+
+    async def on_done(task, article, mark_ready):
+        mark_ready()
+        done.append(article)
+
+    async def on_fail(task, reason):
+        failures.append(reason)
+
+    w = ClipWorker(on_done=on_done, on_fail=on_fail, session_factory=session_factory)
+    await w.enqueue(ClipTask(job_id, "abc123", "v1", url, ""))
+    w.start()
+    for _ in range(40):
+        await asyncio.sleep(0.05)
+        if done or failures:
+            break
+    await w.stop()
+    return job_id, done, failures
+
+
+@pytest.mark.asyncio
+async def test_spec_addon_205_i7_short_x_post_is_published(monkeypatch, session_factory):
+    page = (_FIXTURES / "x_reply.html").read_bytes()
+    job_id, done, failures = await _run_one(
+        monkeypatch, session_factory, _X_REPLY_URL, page=page
+    )
+    assert failures == []
+    assert len(done) == 1
+    assert done[0].markdown.strip() == "Delicious sashimi hack"
+    assert len(done[0].markdown.encode("utf-8")) < 100
+    assert _get_job(session_factory, job_id).status == "ready"
+
+
+@pytest.mark.asyncio
+async def test_spec_addon_205_i7_short_article_from_another_extractor_still_fails(
+    monkeypatch, session_factory
+):
+    def short_extract(html, url=None):
+        return ExtractedArticle(title="t", markdown="短い本文")
+
+    job_id, done, failures = await _run_one(
+        monkeypatch, session_factory, "https://ok.example/", extract=short_extract
+    )
+    assert done == []
+    assert len(failures) == 1
+    assert _get_job(session_factory, job_id).status == "failed"
