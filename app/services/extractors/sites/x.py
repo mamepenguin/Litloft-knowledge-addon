@@ -181,16 +181,21 @@ def _render_text(text: str, entities: list) -> str:
 
     lines: list[str] = []
     for line in text.split("\n"):
-        stripped = line.lstrip(" \t")
+        stripped = line.lstrip()
         if not stripped:
             lines.append("")
             continue
-        width = len(line[: len(line) - len(stripped)].replace("\t", "    "))
-        indent = "\u00a0" * width
+        # Spaces and tabs are Markdown indentation; other Unicode whitespace
+        # (U+3000 and the like) is not, and is kept as typed.
+        indent = "".join(
+            "\u00a0" * 4 if char == "\t" else "\u00a0" if char == " " else char
+            for char in line[: len(line) - len(stripped)]
+        )
         if indent and (not lines or lines[-1] == ""):
-            # markdown-it trims U+00A0 from the start of a paragraph, but not
-            # an entity, which it decodes only after the trim.
-            indent = "&nbsp;" + indent[1:]
+            # markdown-it trims every Unicode whitespace character from the
+            # start of a paragraph, but not an entity, which it decodes only
+            # after the trim.
+            indent = f"&#x{ord(indent[0]):X};" + indent[1:]
         lines.append(indent + _escape_line(stripped))
 
     parts: list[str] = []
