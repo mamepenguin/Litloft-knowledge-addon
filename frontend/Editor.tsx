@@ -18,6 +18,10 @@ import {
 } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { MarkdownPreview } from "@/components/MarkdownPreview";
+import {
+  loftImageIdsInMarkdown,
+  waitForLoftImageSizes,
+} from "@/lib/loftImageSizes";
 import { TextLines } from "@/components/TextLines";
 import type { DocumentCaptureController } from "@/lib/documentCapture";
 import { useToast } from "@/components/ToastProvider";
@@ -484,8 +488,18 @@ export default function Editor({
     setLoadError(null);
     setPlainBlock(null);
     loadBody()
-      .then((loaded) => {
+      .then(async (loaded) => {
         if (cancelled) return;
+        if (!plainText) {
+          let ids: string[] = [];
+          try {
+            ids = loftImageIdsInMarkdown(loaded.content);
+          } catch {
+            // Malformed frontmatter still opens so the editor can report it.
+          }
+          await waitForLoftImageSizes(ids);
+          if (cancelled) return;
+        }
         applyLoaded(loaded, fileGeneration);
       })
       .catch((e: Error) => {
