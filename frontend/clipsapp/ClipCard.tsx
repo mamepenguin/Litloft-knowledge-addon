@@ -105,6 +105,10 @@ export default function ClipCard({ file, cover, dot, now, showAge, listKey }: Cl
       }`}
     >
       <Cover cover={cover} className="aspect-[4/3] rounded-xl">
+        <span
+          aria-hidden="true"
+          className="picture-card-press-layer pointer-events-none absolute inset-0 opacity-0 group-active:opacity-100"
+        />
         {dot && (
           <span
             aria-hidden="true"
