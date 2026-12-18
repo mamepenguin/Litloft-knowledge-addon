@@ -15,7 +15,9 @@ Why not use ``httpx(follow_redirects=True)``:
 """
 from __future__ import annotations
 
+import codecs
 import ipaddress
+import re
 import socket
 from dataclasses import dataclass
 from typing import Iterable
@@ -181,6 +183,94 @@ class FetchResult:
     final_url: str
     content_type: str
     body: bytes
+
+
+def decode_body(body: bytes, content_type: str) -> str:
+    """Decode a fetched page by its BOM, Content-Type, or meta charset.
+
+    The 1024-byte meta window and label mapping follow the WHATWG Encoding
+    Standard.
+    """
+    label_table = {
+        "shift_jis": "cp932",
+        "shift-jis": "cp932",
+        "sjis": "cp932",
+        "x-sjis": "cp932",
+        "ms_kanji": "cp932",
+        "windows-31j": "cp932",
+        "csshiftjis": "cp932",
+        "euc-jp": "euc_jp",
+        "iso-2022-jp": "iso2022_jp",
+        "iso-8859-1": "cp1252",
+        "latin1": "cp1252",
+        "us-ascii": "cp1252",
+        "ascii": "cp1252",
+        "utf-8": "utf-8",
+        "utf8": "utf-8",
+    }
+
+    if body.startswith(codecs.BOM_UTF8):
+        return body[len(codecs.BOM_UTF8):].decode("utf-8", errors="replace")
+    if body.startswith(codecs.BOM_UTF16_LE):
+        return body[len(codecs.BOM_UTF16_LE):].decode("utf-16-le", errors="replace")
+    if body.startswith(codecs.BOM_UTF16_BE):
+        return body[len(codecs.BOM_UTF16_BE):].decode("utf-16-be", errors="replace")
+
+    header_match = re.search(
+        r"""charset\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s;,"']+))""",
+        content_type,
+        re.IGNORECASE,
+    )
+    candidates: list[tuple[str, bool]] = []
+    if header_match:
+        header_label = next(g for g in header_match.groups() if g is not None)
+        candidates.append((header_label, False))
+
+    head = body[:1024].decode("latin-1")
+    for tag_match in re.finditer(r"<meta\b[^>]*>", head, re.IGNORECASE):
+        attrs: dict[str, str] = {}
+        for attr_match in re.finditer(
+            r"""([a-zA-Z_:][-a-zA-Z0-9_:.]*)\s*=\s*"""
+            r"""(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))""",
+            tag_match.group(0),
+        ):
+            attrs[attr_match.group(1).lower()] = next(
+                g for g in attr_match.groups()[1:] if g is not None
+            )
+        if "charset" in attrs:
+            candidates.append((attrs["charset"], True))
+        elif attrs.get("http-equiv", "").strip().lower() == "content-type":
+            content_match = re.search(
+                r"""charset\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s;"']+))""",
+                attrs.get("content", ""),
+                re.IGNORECASE,
+            )
+            if content_match:
+                content_label = next(
+                    g for g in content_match.groups() if g is not None
+                )
+                candidates.append((content_label, True))
+
+    for raw_label, from_meta in candidates:
+        label = raw_label.strip().strip("\"'").strip().lower()
+        if not label:
+            continue
+        if from_meta and label in ("utf-16", "utf-16le", "utf-16be"):
+            codec = "utf-8"
+        elif label in label_table:
+            codec = label_table[label]
+        else:
+            try:
+                codecs.lookup(label)
+            except LookupError:
+                continue
+            codec = label
+        try:
+            return body.decode(codec, errors="replace")
+        except UnicodeError:
+            continue
+
+    return body.decode("utf-8", errors="replace")
 
 
 def _validate_content_type(ct: str) -> None:
