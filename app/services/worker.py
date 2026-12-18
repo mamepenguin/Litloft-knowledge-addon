@@ -37,7 +37,7 @@ from app import database
 from app.credentials import CallerCredential
 from app.models import ClipJob
 from app.services.extractor import ExtractedArticle, extract_article
-from app.services.fetcher import BlockedURL, FetchError, fetch_html
+from app.services.fetcher import BlockedURL, FetchError, decode_body, fetch_html
 
 # Minimum post-extraction body size before we consider the clip a real
 # success. Below this the job is marked failed — the UI then offers the
@@ -197,7 +197,9 @@ class ClipWorker:
                 return
 
             try:
-                article = extract_article(result.body.decode("utf-8", errors="replace"), task.url)
+                article = extract_article(
+                    decode_body(result.body, result.content_type), task.url
+                )
             except Exception as e:  # extractor failures are not transient
                 await self._fail(task, f"extract: {e}", permanent=True)
                 return
