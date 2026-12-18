@@ -217,6 +217,36 @@ _CASES = [
         (),
         id="13-invalid-byte-becomes-replacement",
     ),
+    pytest.param(
+        "text/html",
+        (
+            "<html><head><meta http-equiv=Content-Type "
+            "content=text/html;charset=Shift_JIS></head>"
+            f"<body><p>{_JAPANESE}</p></body></html>"
+        ).encode("shift_jis"),
+        (_JAPANESE,),
+        (),
+        id="14-meta-http-equiv-unquoted-content",
+    ),
+    pytest.param(
+        "text/html; charset=EUC-JP",
+        f"<html><body><p>①㈱Ⅰ{_JAPANESE}</p></body></html>".encode(
+            "euc_jis_2004"
+        ),
+        ("①㈱Ⅰ", _JAPANESE),
+        ("\ufffd",),
+        id="15-header-euc-jp-nec-row-13",
+    ),
+    pytest.param(
+        "text/html; charset=hex",
+        (
+            '<html><head><meta charset="shift_jis"></head>'
+            f"<body><p>{_JAPANESE}</p></body></html>"
+        ).encode("shift_jis"),
+        (_JAPANESE,),
+        (),
+        id="16-non-text-codec-label-ignored",
+    ),
 ]
 
 

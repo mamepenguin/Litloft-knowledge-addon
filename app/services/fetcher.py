@@ -199,7 +199,7 @@ def decode_body(body: bytes, content_type: str) -> str:
         "ms_kanji": "cp932",
         "windows-31j": "cp932",
         "csshiftjis": "cp932",
-        "euc-jp": "euc_jp",
+        "euc-jp": "euc_jis_2004",
         "iso-2022-jp": "iso2022_jp",
         "iso-8859-1": "cp1252",
         "latin1": "cp1252",
@@ -231,7 +231,7 @@ def decode_body(body: bytes, content_type: str) -> str:
         attrs: dict[str, str] = {}
         for attr_match in re.finditer(
             r"""([a-zA-Z_:][-a-zA-Z0-9_:.]*)\s*=\s*"""
-            r"""(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))""",
+            r"""(?:"([^"]*)"|'([^']*)'|([^\s"'<>`]+))""",
             tag_match.group(0),
         ):
             attrs[attr_match.group(1).lower()] = next(
@@ -261,13 +261,15 @@ def decode_body(body: bytes, content_type: str) -> str:
             codec = label_table[label]
         else:
             try:
-                codecs.lookup(label)
+                codec_info = codecs.lookup(label)
             except LookupError:
+                continue
+            if not codec_info._is_text_encoding:
                 continue
             codec = label
         try:
             return body.decode(codec, errors="replace")
-        except UnicodeError:
+        except (LookupError, UnicodeError):
             continue
 
     return body.decode("utf-8", errors="replace")
