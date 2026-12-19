@@ -210,10 +210,7 @@ def is_later_page(
     for canonical in bases[1:]:
         canonical_shape = quote(_decoded_path(canonical), safe="/")
         for match in re.finditer(r"[0-9]+", final_decoded):
-            try:
-                j = int(match.group())
-            except ValueError:
-                continue
+            j = int(match.group())
             if j < 2:
                 continue
             if _segment_matches(
