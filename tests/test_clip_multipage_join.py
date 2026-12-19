@@ -268,6 +268,7 @@ async def test_spec_addon_216_i7_only_page_ones_first_level_one_heading_is_the_t
         "# Two lines 1\nsubtitle",
         "   # Real title 1",
         b1,
+        "# Real title 7",
         "# Appendix 1",
         COPYRIGHT,
     )
@@ -296,6 +297,7 @@ async def test_spec_addon_216_i7_only_page_ones_first_level_one_heading_is_the_t
             "# Two lines 1\nsubtitle",
             "   # Real title 1",
             b1,
+            "# Real title 7",
             "# Appendix 1",
             "## 第2章",
             "#### Section 2",
