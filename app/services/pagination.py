@@ -234,11 +234,37 @@ def _common_texts(paragraph_pages: Sequence[Sequence[str]]) -> set[str]:
     return set.intersection(*sets)
 
 
+_TITLE_HEADING_RE = re.compile(r" {0,3}#(?: |$)")
+_DIGIT_RUN_RE = re.compile(r"\d+")
+
+
+def _title_pattern(first_page: Sequence[str]) -> str | None:
+    for paragraph in first_page:
+        if "\n" not in paragraph and _TITLE_HEADING_RE.match(paragraph):
+            return _DIGIT_RUN_RE.sub("0", paragraph.strip())
+    return None
+
+
+def _kept_on_later_page(
+    page: Sequence[str], common: set[str], title_pattern: str | None
+) -> list[str]:
+    return [
+        paragraph
+        for paragraph in page
+        if paragraph.strip() not in common
+        and (
+            title_pattern is None
+            or _DIGIT_RUN_RE.sub("0", paragraph.strip()) != title_pattern
+        )
+    ]
+
+
 def join_pages(pages: Sequence[str]) -> str:
     if len(pages) == 1:
         return pages[0]
     paragraph_pages = [split_paragraphs(page) for page in pages]
     common = _common_texts(paragraph_pages)
+    title_pattern = _title_pattern(paragraph_pages[0])
     first = paragraph_pages[0]
     last_non_common = -1
     for index, paragraph in enumerate(first):
@@ -249,9 +275,7 @@ def join_pages(pages: Sequence[str]) -> str:
     else:
         kept = list(first[: last_non_common + 1])
     for page in paragraph_pages[1:]:
-        kept.extend(
-            paragraph for paragraph in page if paragraph.strip() not in common
-        )
+        kept.extend(_kept_on_later_page(page, common, title_pattern))
     return "\n\n".join(kept)
 
 
@@ -260,8 +284,10 @@ def own_text_bytes(pages: Sequence[str]) -> int:
         return 0
     paragraph_pages = [split_paragraphs(page) for page in pages]
     common = _common_texts(paragraph_pages)
+    title_pattern = _title_pattern(paragraph_pages[0])
     return sum(
         len(paragraph.encode("utf-8"))
-        for paragraph in paragraph_pages[-1]
-        if paragraph.strip() not in common
+        for paragraph in _kept_on_later_page(
+            paragraph_pages[-1], common, title_pattern
+        )
     )
