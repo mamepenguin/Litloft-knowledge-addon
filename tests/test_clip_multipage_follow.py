@@ -503,14 +503,13 @@ async def test_spec_addon_216_a_pager_without_the_next_page_ends_the_article_com
     assert_published(site, run, [P1, P2], pages=2)
 
 
-async def test_spec_addon_216_i10_page_k_already_handed_over_ends_the_article_complete(
+async def test_spec_addon_216_i10_clipped_page_three_linking_to_page_two_holds_itself_alone(
     site,
 ):
     h = _host("repeat-of-job-url")
     canonical = f'<link rel="canonical" href="{h}/articles/100">'
     job = h + "/articles/100?page=3"
     site.add(job, Page(P1, head=canonical, links=("/articles/100?page=2",)))
-    # Page 3 here is the job's own URL, written with a trailing slash.
     site.add(
         h + "/articles/100?page=2",
         Page(P2, links=("/articles/100/?page=3",)),
@@ -518,7 +517,43 @@ async def test_spec_addon_216_i10_page_k_already_handed_over_ends_the_article_co
 
     run = await site.clip(job, timeout=20)
 
-    assert run.fetched == [job, h + "/articles/100?page=2"]
+    assert run.fetched == [job]
+    assert_published(site, run, [P1], pages=None)
+
+
+@pytest.mark.parametrize(
+    ("job_path", "p1_final_path", "p2_path", "p3_href"),
+    [
+        pytest.param(
+            "/articles/100?page=3",
+            "/articles/100",
+            "/articles/100?page=2",
+            "/articles/100/?page=3",
+            id="query",
+        ),
+        pytest.param(
+            "/articles/100/3",
+            "/articles/100",
+            "/articles/100/2",
+            "/articles/100/3/",
+            id="segment",
+        ),
+    ],
+)
+async def test_spec_addon_216_i10_page_k_already_handed_over_ends_the_article_complete(
+    site, request, job_path, p1_final_path, p2_path, p3_href
+):
+    # The job's URL was handed to fetch_html and redirected; page 3 is that
+    # handed URL (not its final URL), written with a trailing slash.
+    h = _host("handed-over-" + request.node.callspec.id)
+    job = h + job_path
+    site.add(job, Page(P1, final=h + p1_final_path, links=(p2_path,)))
+    site.add(h + p2_path, Page(P2, links=(p3_href,)))
+    site.add(h + p3_href, Page(P3))
+
+    run = await site.clip(job, timeout=20)
+
+    assert run.fetched == [job, h + p2_path]
     assert_published(site, run, [P1, P2], pages=2)
 
 
@@ -540,7 +575,7 @@ async def test_spec_addon_216_i10_a_job_redirected_to_page_two_linking_to_itself
     assert_published(site, run, [P2], pages=None)
 
 
-async def test_spec_addon_216_i10_page_k_equal_to_page_ones_final_url_ends_complete(site):
+async def test_spec_addon_216_i10_a_job_redirected_to_page_three_holds_it_alone(site):
     h = _host("final-is-page-three")
     canonical = f'<link rel="canonical" href="{h}/articles/100">'
     page_three = h + "/articles/100?page=3"
@@ -553,6 +588,28 @@ async def test_spec_addon_216_i10_page_k_equal_to_page_ones_final_url_ends_compl
         Page(P2, head=canonical, links=("?page=1", "?page=3")),
     )
     site.add(page_three, Page(P3, head=canonical))
+
+    run = await site.clip(h + "/s/abc", timeout=20)
+
+    assert run.fetched == [h + "/s/abc"]
+    assert_published(site, run, [P1], pages=None)
+
+
+async def test_spec_addon_216_i10_page_k_equal_to_page_ones_final_url_ends_complete(site):
+    # Page 1's final URL is page 3 of the canonical under the pair ``p``, but
+    # its page-2 link adds ``page``, so page 1 is not a later page.
+    h = _host("final-is-page-three-of-p")
+    canonical = f'<link rel="canonical" href="{h}/articles/100">'
+    final = h + "/articles/100?p=3"
+    site.add(
+        h + "/s/abc",
+        Page(P1, final=final, head=canonical, links=("/articles/100?page=2",)),
+    )
+    site.add(
+        h + "/articles/100?page=2",
+        Page(P2, head=canonical, links=("/articles/100/?p=3",)),
+    )
+    site.add(h + "/articles/100/?p=3", Page(P3, head=canonical))
 
     run = await site.clip(h + "/s/abc", timeout=20)
 
@@ -726,3 +783,140 @@ async def test_spec_addon_216_a_page_whose_links_cannot_be_read_ends_the_walk(
         r.levelno >= logging.WARNING and base + "?page=2" in r.getMessage()
         for r in caplog.records
     )
+
+
+# ---------------------------------------------------------------------------
+# Step 6: a clipped page that is itself a later page of its article
+# ---------------------------------------------------------------------------
+
+# (id, job path, canonical path or None, page-2 href on the clipped page)
+_LATER_PAGES = [
+    ("query-changed-no-canonical", "/a?page=3", None, "/a?page=2"),
+    ("query-added-to-canonical", "/a?page=2&utm_source=x", "/a", "/a?page=2"),
+    ("query-two-digits", "/a?page=10", None, "/a?page=2"),
+    ("segment-page-three", "/articles/9/3", "/articles/9", "/articles/9/2"),
+    ("segment-own-path-tracked", "/articles/9/2?utm_source=x", "/articles/9", "/articles/9/2"),
+    ("segment-two-digits", "/articles/9/10", "/articles/9", "/articles/9/2"),
+    ("segment-trailing-slashes", "/articles/9/3/", "/articles/9/", "/articles/9/2/"),
+    ("segment-trailing-slash-on-page", "/articles/9/3/", "/articles/9", "/articles/9/2"),
+    ("segment-canonical-query-ignored", "/articles/9/3", "/articles/9?ref=feed", "/articles/9/2"),
+    ("file-name", "/n/x_3.html", "/n/x.html", "/n/x_2.html"),
+    (
+        "percent-escape-case",
+        "/articles/%E6%97%A5/3",
+        "/articles/%e6%97%a5",
+        "/articles/%e6%97%a5/2",
+    ),
+    ("percent-escape-vs-raw", "/articles/%E6%97%A5/3", "/articles/日", "/articles/日/2"),
+]
+
+
+@pytest.mark.parametrize(
+    ("job_path", "canonical_path", "href"),
+    [pytest.param(j, c, h, id=i) for i, j, c, h in _LATER_PAGES],
+)
+async def test_spec_addon_216_i10_a_clipped_later_page_follows_nothing(
+    site, request, job_path, canonical_path, href
+):
+    h = _host("later-" + request.node.callspec.id)
+    head = (
+        f'<link rel="canonical" href="{h}{canonical_path}">' if canonical_path else ""
+    )
+    site.add(h + job_path, Page(P1, head=head, links=(href,)))
+    site.add(h + href, Page(P2, head=head))
+
+    run = await site.clip(h + job_path)
+
+    assert run.fetched == [h + job_path]
+    assert_published(site, run, [P1], pages=None)
+
+
+# (id, job path, canonical path or None, page-2 href on page 1)
+_NOT_LATER_PAGES = [
+    ("other-name-has-a-number", "/a?id=12345", None, "/a?id=12345&page=2"),
+    ("page-one", "/a?page=1", None, "/a?page=2"),
+    ("read-more-page-added", "/a?read_more=1", None, "/a?read_more=1&page=2"),
+    ("read-more-value-changed", "/a?read_more=1", None, "/a?read_more=2"),
+    ("not-an-integer", "/a?page=2a", None, "/a?page=2"),
+    ("tracking-canonical-own-path", "/a?utm_source=x", "/a", "/a?page=2"),
+    ("tracking-segment", "/articles/9?utm_source=x", "/articles/9", "/articles/9/2"),
+    ("amp-path", "/amp/articles/9", "/articles/9", "/articles/9/2"),
+    ("smartphone-path", "/sp/articles/9", "/articles/9", "/articles/9/2"),
+    ("amp-path-query", "/amp/articles/9", "/articles/9", "/articles/9?page=2"),
+    ("segment-page-one", "/articles/9/1", "/articles/9", "/articles/9/2"),
+    (
+        "percent-escape-case-same-page",
+        "/articles/%E6%97%A5",
+        "/articles/%e6%97%a5",
+        "/articles/%e6%97%a5/2",
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    ("job_path", "canonical_path", "href"),
+    [pytest.param(j, c, h, id=i) for i, j, c, h in _NOT_LATER_PAGES],
+)
+async def test_spec_addon_216_i1b_a_clipped_page_that_is_not_a_later_page_follows_page_two(
+    site, request, job_path, canonical_path, href
+):
+    h = _host("not-later-" + request.node.callspec.id)
+    head = (
+        f'<link rel="canonical" href="{h}{canonical_path}">' if canonical_path else ""
+    )
+    site.add(h + job_path, Page(P1, head=head, links=(href,)))
+    site.add(h + href, Page(P2, head=head))
+
+    run = await site.clip(h + job_path)
+
+    assert run.fetched == [h + job_path, h + href]
+    assert_published(site, run, [P1, P2], pages=2)
+
+
+# ---------------------------------------------------------------------------
+# Step 6: a URL that was handed to fetch_html and redirected
+# ---------------------------------------------------------------------------
+
+
+async def test_spec_addon_216_i10_page_two_equal_to_the_redirected_job_url_is_not_fetched(
+    site,
+):
+    h = _host("handed-page-two")
+    job = h + "/articles/100?page=2"
+    site.add(job, Page(P1, final=h + "/articles/100", links=("?page=2",)))
+
+    run = await site.clip(job)
+
+    assert run.fetched == [job]
+    assert_published(site, run, [P1], pages=None)
+
+
+async def test_spec_addon_217_i10_a_redirect_back_to_the_redirected_job_url_is_missing(
+    site,
+):
+    h = _host("back-to-job-url")
+    job = h + "/s/1"
+    site.add(job, Page(P1, final=h + "/articles/100", links=("/articles/100?page=2",)))
+    site.add(h + "/articles/100?page=2", Page(P2, final=h + "/s/1/"))
+
+    run = await site.clip(job)
+
+    assert run.fetched == [job, h + "/articles/100?page=2"]
+    assert_published(site, run, [P1], pages=1, missing=h + "/articles/100?page=2")
+
+
+async def test_spec_addon_217_i10_a_redirect_back_to_a_redirected_page_twos_url_is_missing(
+    site,
+):
+    base = _host("back-to-page-two-url") + "/articles/100"
+    site.add(base, Page(P1, links=("?page=2",)))
+    site.add(
+        base + "?page=2",
+        Page(P2, final=base + "?page=2&from=r", links=("?page=3",)),
+    )
+    site.add(base + "?page=3", Page(P3, final=base + "?page=2"))
+
+    run = await site.clip(base, timeout=20)
+
+    assert run.fetched == [base, base + "?page=2", base + "?page=3"]
+    assert_published(site, run, [P1, P2], pages=2, missing=base + "?page=3")
