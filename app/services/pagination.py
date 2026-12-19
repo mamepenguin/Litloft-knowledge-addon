@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 from collections import Counter
 from typing import Sequence
-from urllib.parse import parse_qsl, urldefrag, urljoin, urlsplit
+from urllib.parse import parse_qsl, quote, urldefrag, unquote, urljoin, urlsplit
 
 from lxml import html as lxml_html
 
@@ -107,9 +107,9 @@ def page_bases(html: str, final_url: str, page1_host: str) -> list[str]:
     return bases
 
 
-def _query_matches(base: str, candidate: str, k: int) -> bool:
+def _query_matches(base: str, candidate: str, k: int) -> str | None:
     if urlsplit(candidate).path.rstrip("/") != urlsplit(base).path.rstrip("/"):
-        return False
+        return None
     base_pairs = Counter(_query_pairs(base))
     cand_pairs = Counter(_query_pairs(candidate))
     removed = base_pairs - cand_pairs
@@ -118,18 +118,20 @@ def _query_matches(base: str, candidate: str, k: int) -> bool:
     added_total = sum(added.values())
     target = str(k)
     if removed_total == 0 and added_total == 1:
-        ((_, value), count), = added.items()
-        return count == 1 and value == target
+        ((name, value), count), = added.items()
+        return name if count == 1 and value == target else None
     if removed_total == 1 and added_total == 1:
         ((old_name, _), old_count), = removed.items()
         ((new_name, new_value), new_count), = added.items()
         return (
-            old_count == 1
+            new_name
+            if old_count == 1
             and new_count == 1
             and old_name == new_name
             and new_value == target
+            else None
         )
-    return False
+    return None
 
 
 def _same_query_or_empty(base: str, candidate: str) -> bool:
@@ -173,11 +175,52 @@ def is_page_k(candidate: str, k: int, bases: Sequence[str], page1_host: str) -> 
     if _url_host(candidate) != page1_host.lower():
         return False
     return any(
-        _query_matches(base, candidate, k)
+        _query_matches(base, candidate, k) is not None
         or _segment_matches(base, candidate, k)
         or _file_name_matches(base, candidate, k)
         for base in bases
     )
+
+
+def _decoded_path(url: str) -> str:
+    path = unquote(urlsplit(url).path, encoding="utf-8", errors="replace")
+    return path.rstrip("/")
+
+
+def _value_is_later_page(value: str) -> bool:
+    if re.fullmatch(r"[0-9]+", value) is None:
+        return False
+    stripped = value.lstrip("0")
+    return bool(stripped) and (len(stripped) > 1 or stripped >= "2")
+
+
+def is_later_page(
+    page1_final_url: str, bases: Sequence[str], candidate: str
+) -> bool:
+    for base in bases:
+        changed_name = _query_matches(base, candidate, 2)
+        if changed_name is not None and any(
+            name == changed_name and _value_is_later_page(value)
+            for name, value in _query_pairs(page1_final_url)
+        ):
+            return True
+
+    final_decoded = _decoded_path(page1_final_url)
+    final_shape = quote(final_decoded, safe="/")
+    for canonical in bases[1:]:
+        canonical_shape = quote(_decoded_path(canonical), safe="/")
+        for match in re.finditer(r"[0-9]+", final_decoded):
+            try:
+                j = int(match.group())
+            except ValueError:
+                continue
+            if j < 2:
+                continue
+            if _segment_matches(
+                canonical_shape, final_shape, j
+            ) or _file_name_matches(canonical_shape, final_shape, j):
+                return True
+    return False
 
 
 def next_page_url(

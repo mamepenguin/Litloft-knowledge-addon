@@ -48,6 +48,7 @@ from app.services.fetcher import (
 )
 from app.services.pagination import (
     body_with_note_bytes,
+    is_later_page,
     join_pages,
     next_page_url,
     own_text_bytes,
@@ -288,6 +289,9 @@ class ClipWorker:
                 candidate = None
             if candidate is None:
                 reason = "no next link"
+                break
+            if k == 2 and is_later_page(page1_final, bases, candidate):
+                reason = "clipped page is a later page"
                 break
             if any(
                 urls_same(candidate, url) for url in handed_urls + returned_finals
