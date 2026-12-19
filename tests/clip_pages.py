@@ -175,9 +175,11 @@ class Site:
     def extract(self, html, url=None, *args, **kwargs):
         self.extracted_urls.append(url)
         match = _MARKER.search(html or "")
-        if match is None:
+        # Pasted HTML is sanitized before extraction, which strips the comment.
+        index = int(match.group(1)) if match else self._lookup(url or "")
+        if index is None:
             raise ValueError("fixture page marker not found")
-        page = self.pages[int(match.group(1))]
+        page = self.pages[index]
         if page.extract_error is not None:
             raise page.extract_error
         return ExtractedArticle(title=page.title, markdown=page.markdown)

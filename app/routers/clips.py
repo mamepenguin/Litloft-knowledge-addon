@@ -25,7 +25,6 @@ from datetime import datetime, timezone
 from typing import Annotated
 from urllib.parse import unquote
 
-import bleach
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from sqlalchemy.orm import Session
 
@@ -36,12 +35,7 @@ from app.internal_client import InternalAPIError, InternalClient
 from app.models import ClipJob
 from app.sanitize import build_frontmatter, slugify_filename
 from app.schemas import ClipCreate, ClipJobOut, ClipPasted
-from app.services.extractor import ExtractedArticle, extract_article
-from app.services.extractors.generic import (
-    _ALLOWED_ATTRS,
-    _ALLOWED_PROTOCOLS,
-    _ALLOWED_TAGS,
-)
+from app.services.extractor import ExtractedArticle, extract_article, sanitize_pasted_html
 from app.services.fetcher import BlockedURL, validate_url
 from app.services.frontmatter import iso_z
 from app.services.safepath import validate_relative_path
@@ -302,14 +296,7 @@ async def create_clip_from_html(
         raise HTTPException(status_code=400, detail=f"URL rejected: {e}")
 
     # Sanitize and extract synchronously — no network involved.
-    safe_html = bleach.clean(
-        body.html,
-        tags=_ALLOWED_TAGS,
-        attributes=_ALLOWED_ATTRS,
-        protocols=_ALLOWED_PROTOCOLS,
-        strip=True,
-        strip_comments=False,
-    )
+    safe_html = sanitize_pasted_html(body.html)
     try:
         article = extract_article(safe_html, body.url)
     except Exception as e:
