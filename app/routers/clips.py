@@ -86,6 +86,17 @@ def _compute_etag(content: str) -> str:
     return hashlib.sha256(content.encode("utf-8")).hexdigest()
 
 
+def _request_locale(request: Request) -> str:
+    locale_cookie = request.cookies.get("NEXT_LOCALE")
+    if locale_cookie is not None:
+        return "ja" if locale_cookie == "ja" else "en"
+    first_language = (
+        request.headers.get("accept-language", "").split(",", 1)[0].split(";", 1)[0]
+    )
+    primary = first_language.strip().split("-", 1)[0].lower()
+    return "ja" if primary == "ja" else "en"
+
+
 def _ready_content(url: str, article: ExtractedArticle) -> str:
     fm = build_frontmatter({
         "url": url,
@@ -262,6 +273,7 @@ async def create_clip(
             url=body.url,
             credential=credential,
             drive=drive,
+            locale=_request_locale(request),
         ))
 
     return ClipJobOut(job_id=job.id, file_id=created["id"], status="fetching")

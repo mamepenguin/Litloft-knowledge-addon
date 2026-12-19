@@ -30,6 +30,7 @@ from app.sanitize import build_frontmatter, slugify_filename
 from app.services.extractor import ExtractedArticle
 from app.services.frontmatter import iso_z
 from app.services.note_scanner import scanner_loop
+from app.services.pagination import format_note
 from app.services.trust_declaration import declare_pending_ask_notes
 from app.services.worker import ClipTask, ClipWorker, MarkReady
 
@@ -73,12 +74,23 @@ async def _publish_clip(
         return
 
     current_etag = hashlib.sha256(current.encode("utf-8")).hexdigest()
-    fm = build_frontmatter({
+    incomplete = article.missing_page_url is not None
+    metadata = {
         "url": task.url,
         "origin": "webclip",
         "created": iso_z(datetime.now(timezone.utc)),
-    })
-    new_content = fm + "\n" + article.markdown + "\n"
+    }
+    if article.pages >= 2 or incomplete:
+        metadata["pages"] = article.pages
+    if incomplete:
+        metadata["pages_missing_from"] = article.missing_page_url
+    fm = build_frontmatter(metadata)
+    body = article.markdown
+    if incomplete:
+        body = body + "\n\n" + format_note(
+            task.locale, article.pages, article.missing_page_url
+        )
+    new_content = fm + "\n" + body + "\n"
 
     try:
         await client.put_file_content(
