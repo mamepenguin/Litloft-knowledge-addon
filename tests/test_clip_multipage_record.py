@@ -222,6 +222,44 @@ async def test_spec_addon_216_a_page_two_repeating_page_one_is_missing(site):
     assert_published(site, run, [md1], pages=1, missing=base + "?photo=2")
 
 
+_LONG_TITLE = "# " + " ".join(["Long article title"] * 30)
+_TITLE_1 = _LONG_TITLE + "（1/2 ページ）"
+_TITLE_2 = _LONG_TITLE + "（2/2 ページ）"
+_SECTION = "## Section 2 of the article"
+_AFTER_TITLE = text("Page one, after the title.")
+
+_OWN_TEXT_AFTER_TITLE = [
+    ("title-only", [], False),
+    ("own-500", [text("Own.", 500)], True),
+    ("own-499", [text("Own.", 499)], False),
+    ("section-and-own-500", [_SECTION, text("Own.", 500 - len(_SECTION))], True),
+    ("section-and-own-499", [_SECTION, text("Own.", 499 - len(_SECTION))], False),
+]
+
+
+@pytest.mark.parametrize(
+    ("own", "obtained"),
+    [pytest.param(o, ok, id=i) for i, o, ok in _OWN_TEXT_AFTER_TITLE],
+)
+async def test_spec_addon_216_i7b_a_repeat_of_page_ones_title_is_not_own_text(
+    site, request, own, obtained
+):
+    assert len(_TITLE_2.encode("utf-8")) > 500
+    base = f"https://own-title-{request.node.callspec.id}.example/articles/100"
+    md1 = "\n\n".join([P1, _TITLE_1, _AFTER_TITLE, _FOOT])
+    md2 = "\n\n".join([_TITLE_2, *own, _FOOT])
+    site.add(base, Page(md1, links=("?page=2",)))
+    site.add(base + "?page=2", Page(md2))
+
+    run = await site.clip(base)
+
+    assert run.fetched == [base, base + "?page=2"]
+    if obtained:
+        assert_published(site, run, [P1, _TITLE_1, _AFTER_TITLE, *own], pages=2)
+    else:
+        assert_published(site, run, [md1], pages=1, missing=base + "?page=2")
+
+
 # ---------------------------------------------------------------------------
 # Step 6 and I8: the body with the longest note never exceeds the limit
 # ---------------------------------------------------------------------------

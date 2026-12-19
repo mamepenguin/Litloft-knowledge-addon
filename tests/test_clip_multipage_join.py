@@ -169,3 +169,153 @@ async def test_spec_addon_217_i5_one_page_obtained_keeps_page_one_unchanged(site
     run = await site.clip(base)
 
     assert_published(site, run, [md1], pages=1, missing=base + "?page=2")
+
+
+TITLE_1 = "# 記事のタイトル（1/2 ページ）"
+TITLE_2 = "# 記事のタイトル（2/2 ページ）"
+
+
+async def test_spec_addon_216_i7_a_later_pages_title_with_a_page_counter_goes(site):
+    b1, b2 = text("Body one."), text("Body two.")
+    run = await _two_pages(
+        site,
+        "title-counter",
+        _paras(DATE, TITLE_1, b1, COPYRIGHT),
+        _paras(TITLE_2, b2, COPYRIGHT),
+    )
+
+    assert_published(site, run, [DATE, TITLE_1, b1, b2], pages=2)
+
+
+async def test_spec_addon_216_i7_the_title_goes_from_every_later_page_wherever_it_is(
+    site,
+):
+    b1 = text("Body one.")
+    b2a, b2b = text("Body two a.", 400), text("Body two b.", 400)
+    b3 = text("Body three.")
+    base = "https://title-three-pages.example/articles/100"
+    site.add(
+        base,
+        Page(_paras(MENU, "# Long read（1/3 ページ）", b1, COPYRIGHT), links=("?page=2",)),
+    )
+    site.add(
+        base + "?page=2",
+        Page(
+            _paras(MENU, "# Long read（1/3 ページ）", b2a, "# Long read（2/3 ページ）", b2b),
+            links=("?page=3",),
+        ),
+    )
+    site.add(base + "?page=3", Page(_paras(MENU, "  # Long read（3/3 ページ）  ", b3)))
+
+    run = await site.clip(base, timeout=20)
+
+    assert_published(
+        site, run, [MENU, "# Long read（1/3 ページ）", b1, COPYRIGHT, b2a, b2b, b3], pages=3
+    )
+
+
+_DIGIT_RUNS = [
+    ("one-run-one-zero", "# Story (1/12)", "# Story (12/12)", True),
+    ("fullwidth-digits", "# Story（１/２）", "# Story（2/2）", True),
+    ("arabic-indic-digits", "# Story 1", "# Story ٢", True),
+    ("stripped", "# Story 1", "   # Story 2   ", True),
+    ("digits-gone", "# Story 1", "# Story", False),
+    ("digits-not-a-run", "# Story (1/2)", "# Story (/2)", False),
+    ("extra-run", "# Story 1", "# Story 1 2", False),
+    ("circled-digit-not-nd", "# Story 1 ①", "# Story 1 ②", False),
+    ("superscript-not-nd", "# Story 1¹", "# Story 1²", False),
+    ("other-words", "# Story A 1", "# Story B 2", False),
+    ("section-level", "# Story 1", "## Story 2", False),
+    ("two-lines", "# Story 1", "# Story 2\nby Example Reporter", False),
+]
+
+
+def _repeat_of(title: str) -> str:
+    return title.translate(str.maketrans("1１", "9９"))
+
+
+@pytest.mark.parametrize(
+    ("title", "other", "removed"),
+    [pytest.param(t, o, r, id=i) for i, t, o, r in _DIGIT_RUNS],
+)
+async def test_spec_addon_216_i7_a_repeat_is_equal_once_each_digit_run_is_one_zero(
+    site, request, title, other, removed
+):
+    b1, b2 = text("Body one."), text("Body two.")
+    repeat = _repeat_of(title)
+    assert repeat != title
+    run = await _two_pages(
+        site,
+        f"digits-{request.node.callspec.id}",
+        _paras(DATE, title, b1, COPYRIGHT),
+        _paras(repeat, other, b2, COPYRIGHT),
+    )
+
+    kept_on_two = [b2] if removed else [other, b2]
+    assert_published(site, run, [DATE, title, b1, *kept_on_two], pages=2)
+
+
+async def test_spec_addon_216_i7_only_page_ones_first_level_one_heading_is_the_title(
+    site,
+):
+    b1, b2 = text("Body one."), text("Body two.")
+    md1 = _paras(
+        DATE,
+        "## 第1章",
+        "#### Section 1",
+        "#NoSpace 1",
+        "    # Indented code 1",
+        "# Two lines 1\nsubtitle",
+        "   # Real title 1",
+        b1,
+        "# Appendix 1",
+        COPYRIGHT,
+    )
+    md2 = _paras(
+        "# Real title 2",
+        "## 第2章",
+        "#### Section 2",
+        "#NoSpace 2",
+        "# Indented code 2",
+        "# Two lines 2",
+        "# Appendix 2",
+        b2,
+        COPYRIGHT,
+    )
+    run = await _two_pages(site, "first-level-one", md1, md2)
+
+    assert_published(
+        site,
+        run,
+        [
+            DATE,
+            "## 第1章",
+            "#### Section 1",
+            "#NoSpace 1",
+            "    # Indented code 1",
+            "# Two lines 1\nsubtitle",
+            "   # Real title 1",
+            b1,
+            "# Appendix 1",
+            "## 第2章",
+            "#### Section 2",
+            "#NoSpace 2",
+            "# Indented code 2",
+            "# Two lines 2",
+            "# Appendix 2",
+            b2,
+        ],
+        pages=2,
+    )
+
+
+async def test_spec_addon_216_i7_a_bare_hash_line_is_a_title_heading(site):
+    b1, b2, b3 = text("Body one."), text("Body two."), text("Body three.")
+    base = "https://bare-hash.example/articles/100"
+    site.add(base, Page(_paras(DATE, "#", b1), links=("?page=2",)))
+    site.add(base + "?page=2", Page(_paras("#", b2), links=("?page=3",)))
+    site.add(base + "?page=3", Page(b3))
+
+    run = await site.clip(base, timeout=20)
+
+    assert_published(site, run, [DATE, "#", b1, b2, b3], pages=3)
