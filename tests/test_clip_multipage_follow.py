@@ -436,7 +436,7 @@ def _longest_note() -> int:
 
 
 # ---------------------------------------------------------------------------
-# Steps 4 and 6: the walk, and the two stops that end a clip complete
+# Steps 4 and 6: the walk, and the stops that end a clip complete
 # ---------------------------------------------------------------------------
 
 
@@ -795,6 +795,7 @@ _LATER_PAGES = [
     ("query-added-to-canonical", "/a?page=2&utm_source=x", "/a", "/a?page=2"),
     ("query-two-digits", "/a?page=10", None, "/a?page=2"),
     ("segment-page-three", "/articles/9/3", "/articles/9", "/articles/9/2"),
+    ("segment-page-three-query-link", "/articles/9/3", "/articles/9", "/articles/9?page=2"),
     ("segment-own-path-tracked", "/articles/9/2?utm_source=x", "/articles/9", "/articles/9/2"),
     ("segment-two-digits", "/articles/9/10", "/articles/9", "/articles/9/2"),
     ("segment-trailing-slashes", "/articles/9/3/", "/articles/9/", "/articles/9/2/"),
