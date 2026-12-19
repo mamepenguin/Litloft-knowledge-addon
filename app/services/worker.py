@@ -289,7 +289,9 @@ class ClipWorker:
             if candidate is None:
                 reason = "no next link"
                 break
-            if any(urls_same(candidate, url) for url in handed_urls):
+            if any(
+                urls_same(candidate, url) for url in handed_urls + returned_finals
+            ):
                 reason = "next link already fetched"
                 break
             if k > config.CLIP_MAX_PAGES:
