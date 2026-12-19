@@ -40,6 +40,8 @@ class ExtractedArticle:
     # dispatcher and the worker to trust it at any non-zero length; an empty
     # body still falls through.
     vouched: bool = False
+    pages: int = 1
+    missing_page_url: Optional[str] = None
 
 
 class SiteExtractor(Protocol):

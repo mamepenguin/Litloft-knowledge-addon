@@ -25,6 +25,7 @@ from datetime import datetime, timezone
 from typing import Annotated
 from urllib.parse import unquote
 
+import bleach
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from sqlalchemy.orm import Session
 
@@ -35,7 +36,12 @@ from app.internal_client import InternalAPIError, InternalClient
 from app.models import ClipJob
 from app.sanitize import build_frontmatter, slugify_filename
 from app.schemas import ClipCreate, ClipJobOut, ClipPasted
-from app.services.extractor import ExtractedArticle, extract_article, sanitize_pasted_html
+from app.services.extractor import ExtractedArticle, extract_article
+from app.services.extractors.generic import (
+    _ALLOWED_ATTRS,
+    _ALLOWED_PROTOCOLS,
+    _ALLOWED_TAGS,
+)
 from app.services.fetcher import BlockedURL, validate_url
 from app.services.frontmatter import iso_z
 from app.services.safepath import validate_relative_path
@@ -84,6 +90,17 @@ def _initial_content(url: str) -> str:
 
 def _compute_etag(content: str) -> str:
     return hashlib.sha256(content.encode("utf-8")).hexdigest()
+
+
+def _request_locale(request: Request) -> str:
+    locale_cookie = request.cookies.get("NEXT_LOCALE")
+    if locale_cookie is not None:
+        return "ja" if locale_cookie == "ja" else "en"
+    first_language = (
+        request.headers.get("accept-language", "").split(",", 1)[0].split(";", 1)[0]
+    )
+    primary = first_language.strip().split("-", 1)[0].lower()
+    return "ja" if primary == "ja" else "en"
 
 
 def _ready_content(url: str, article: ExtractedArticle) -> str:
@@ -262,6 +279,7 @@ async def create_clip(
             url=body.url,
             credential=credential,
             drive=drive,
+            locale=_request_locale(request),
         ))
 
     return ClipJobOut(job_id=job.id, file_id=created["id"], status="fetching")
@@ -284,7 +302,14 @@ async def create_clip_from_html(
         raise HTTPException(status_code=400, detail=f"URL rejected: {e}")
 
     # Sanitize and extract synchronously — no network involved.
-    safe_html = sanitize_pasted_html(body.html)
+    safe_html = bleach.clean(
+        body.html,
+        tags=_ALLOWED_TAGS,
+        attributes=_ALLOWED_ATTRS,
+        protocols=_ALLOWED_PROTOCOLS,
+        strip=True,
+        strip_comments=False,
+    )
     try:
         article = extract_article(safe_html, body.url)
     except Exception as e:

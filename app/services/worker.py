@@ -33,11 +33,27 @@ from typing import Awaitable, Callable, Optional
 
 from sqlalchemy.orm import Session
 
+import app.config as config
 from app import database
 from app.credentials import CallerCredential
 from app.models import ClipJob
 from app.services.extractor import ExtractedArticle, extract_article
-from app.services.fetcher import BlockedURL, FetchError, decode_body, fetch_html
+from app.services.extractors import REGISTRY
+from app.services.fetcher import (
+    BlockedURL,
+    FetchError,
+    FetchResult,
+    decode_body,
+    fetch_html,
+)
+from app.services.pagination import (
+    body_with_note_bytes,
+    join_pages,
+    next_page_url,
+    own_text_bytes,
+    page_bases,
+    urls_same,
+)
 
 # Minimum post-extraction body size before we consider the clip a real
 # success. Below this the job is marked failed — the UI then offers the
@@ -66,6 +82,7 @@ class ClipTask:
     # after a restart — the worker still completes the fetch, but skips
     # publishing a WS event (the user's UI will reconcile via polling).
     drive: str = ""
+    locale: str = "en"
 
 
 # Hooks: module-level so tests can swap and main.py can wire to WS.
@@ -187,6 +204,7 @@ class ClipWorker:
         host = _extract_host(task.url)
         async with self._host_locks[host]:
             await self._politeness_wait(host)
+            started_at = time.monotonic()
             try:
                 result = await fetch_html(task.url)
             except BlockedURL as e:
@@ -197,9 +215,8 @@ class ClipWorker:
                 return
 
             try:
-                article = extract_article(
-                    decode_body(result.body, result.content_type), task.url
-                )
+                page_html = decode_body(result.body, result.content_type)
+                article = extract_article(page_html, task.url)
             except Exception as e:  # extractor failures are not transient
                 await self._fail(task, f"extract: {e}", permanent=True)
                 return
@@ -213,7 +230,153 @@ class ClipWorker:
                     await self._fail(task, "extract: empty article body", permanent=True)
                     return
 
+            article = await self._follow_pages(
+                task, host, result, page_html, article, started_at
+            )
             await self._publish(task, article)
+
+    async def _follow_pages(
+        self,
+        task: ClipTask,
+        host: str,
+        page1_result: FetchResult,
+        page1_html: str,
+        page1_article: ExtractedArticle,
+        started_at: float,
+    ) -> ExtractedArticle:
+        if any(
+            extractor.matches(task.url) or extractor.matches(page1_result.final_url)
+            for extractor in REGISTRY
+        ):
+            return page1_article
+        if body_with_note_bytes(page1_article.markdown) > config.CLIP_MAX_BODY_BYTES:
+            return page1_article
+
+        page1_final = page1_result.final_url
+        page1_host = _extract_host(page1_final)
+        try:
+            bases = page_bases(page1_html, page1_final, page1_host)
+        except Exception as e:
+            logger.warning(
+                "clip.follow reading links failed url=%s error=%s", page1_final, e
+            )
+            return page1_article
+
+        markdowns = [page1_article.markdown]
+        current_html = page1_html
+        current_url = page1_final
+        handed_urls = [task.url]
+        returned_finals = [page1_final]
+        joined: str | None = None
+        missing: str | None = None
+        reason = ""
+        k = 2
+        while True:
+            try:
+                candidate = next_page_url(
+                    current_html,
+                    page_url=current_url,
+                    bases=bases,
+                    page1_host=page1_host,
+                    k=k,
+                )
+            except Exception as e:
+                logger.warning(
+                    "clip.follow reading links failed url=%s error=%s",
+                    current_url, e,
+                )
+                candidate = None
+            if candidate is None:
+                reason = "no next link"
+                break
+            if any(urls_same(candidate, url) for url in handed_urls):
+                reason = "next link already fetched"
+                break
+            if k > config.CLIP_MAX_PAGES:
+                missing, reason = candidate, "page limit"
+                break
+
+            await self._politeness_wait(host)
+            if time.monotonic() - started_at > config.CLIP_FOLLOW_DEADLINE_SEC:
+                missing, reason = candidate, "follow deadline"
+                break
+
+            previous_urls = list(handed_urls)
+            handed_urls.append(candidate)
+            try:
+                result = await fetch_html(candidate)
+            except Exception as e:
+                logger.warning(
+                    "clip.follow fetch failed url=%s error=%s", candidate, e
+                )
+                missing, reason = candidate, "fetch failed"
+                break
+
+            final_url = result.final_url
+            if (
+                any(urls_same(final_url, url) for url in previous_urls)
+                or any(urls_same(final_url, url) for url in returned_finals)
+            ):
+                missing, reason = candidate, "redirected to an earlier URL"
+                break
+            if _extract_host(final_url) != page1_host:
+                missing, reason = candidate, "redirected off host"
+                break
+
+            try:
+                page_html = decode_body(result.body, result.content_type)
+                page_article = extract_article(page_html, final_url)
+            except Exception as e:
+                logger.warning(
+                    "clip.follow extract failed url=%s error=%s", final_url, e
+                )
+                missing, reason = candidate, "extract failed"
+                break
+
+            candidate_markdowns = markdowns + [page_article.markdown]
+            try:
+                candidate_joined = join_pages(candidate_markdowns)
+            except Exception as e:
+                logger.warning(
+                    "clip.follow join failed url=%s error=%s", final_url, e
+                )
+                missing, reason = candidate, "join failed"
+                break
+            if own_text_bytes(candidate_markdowns) < config.CLIP_MIN_PAGE_NEW_BYTES:
+                missing, reason = candidate, "too little new text"
+                break
+            if body_with_note_bytes(candidate_joined) > config.CLIP_MAX_BODY_BYTES:
+                missing, reason = candidate, "body too large"
+                break
+
+            markdowns = candidate_markdowns
+            joined = candidate_joined
+            current_html = page_html
+            current_url = final_url
+            returned_finals.append(final_url)
+            k += 1
+
+        if len(handed_urls) > 1:
+            logger.info(
+                "clip.follow job_id=%s pages=%d reason=%s",
+                task.job_id, len(markdowns), reason,
+            )
+        if missing is None:
+            if joined is None:
+                return page1_article
+            return ExtractedArticle(
+                title=page1_article.title,
+                markdown=joined,
+                vouched=page1_article.vouched,
+                pages=len(markdowns),
+            )
+        return ExtractedArticle(
+            title=page1_article.title,
+            markdown=joined if joined is not None else page1_article.markdown,
+            vouched=page1_article.vouched,
+            pages=len(markdowns),
+            missing_page_url=missing,
+        )
 
     async def _publish(self, task: ClipTask, article: ExtractedArticle) -> None:
         marked = False
