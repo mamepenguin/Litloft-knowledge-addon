@@ -243,6 +243,13 @@ _DECOYS = [
         "/a?a=1&b=2",
     ),
     (
+        "query-pair-renamed",
+        "/a?a=1&b=1",
+        "",
+        '<a href="/a?a=1&amp;c=2">one pair renamed</a>',
+        "/a?a=1&b=2",
+    ),
+    (
         "segment-base",
         "/articles/100",
         "",
@@ -515,6 +522,59 @@ async def test_spec_addon_216_i10_page_k_already_handed_over_ends_the_article_co
     assert_published(site, run, [P1, P2], pages=2)
 
 
+async def test_spec_addon_216_i10_a_job_redirected_to_page_two_linking_to_itself_holds_it_alone(
+    site,
+):
+    h = _host("redirect-to-page-two")
+    canonical = f'<link rel="canonical" href="{h}/articles/100">'
+    page_two = h + "/articles/100?page=2"
+    site.add(
+        h + "/s/abc",
+        Page(P2, final=page_two, head=canonical, links=("/articles/100?page=2",)),
+    )
+    site.add(page_two, Page(P2, head=canonical, links=("/articles/100?page=2",)))
+
+    run = await site.clip(h + "/s/abc")
+
+    assert run.fetched == [h + "/s/abc"]
+    assert_published(site, run, [P2], pages=None)
+
+
+async def test_spec_addon_216_i10_page_k_equal_to_page_ones_final_url_ends_complete(site):
+    h = _host("final-is-page-three")
+    canonical = f'<link rel="canonical" href="{h}/articles/100">'
+    page_three = h + "/articles/100?page=3"
+    site.add(
+        h + "/s/abc",
+        Page(P1, final=page_three, head=canonical, links=("?page=2",)),
+    )
+    site.add(
+        h + "/articles/100?page=2",
+        Page(P2, head=canonical, links=("?page=1", "?page=3")),
+    )
+    site.add(page_three, Page(P3, head=canonical))
+
+    run = await site.clip(h + "/s/abc", timeout=20)
+
+    assert run.fetched == [h + "/s/abc", h + "/articles/100?page=2"]
+    assert_published(site, run, [P1, P2], pages=2)
+
+
+async def test_spec_addon_216_i10_page_k_equal_to_a_later_pages_final_url_ends_complete(
+    site,
+):
+    h = _host("page-two-final")
+    base = h + "/articles/100"
+    site.add(base, Page(P1, links=("?page=2",)))
+    site.add(base + "?page=2", Page(P2, final=base + "?page=3", links=("?page=3",)))
+    site.add(base + "?page=3", Page(P3))
+
+    run = await site.clip(base, timeout=20)
+
+    assert run.fetched == [base, base + "?page=2"]
+    assert_published(site, run, [P1, P2], pages=2)
+
+
 async def test_spec_addon_216_clipping_page_two_holds_that_page_alone(site):
     h = _host("from-page-two")
     canonical = f'<link rel="canonical" href="{h}/articles/100">'
@@ -606,6 +666,41 @@ async def test_spec_addon_216_i4_another_clip_of_the_host_waits_for_the_whole_ch
     assert site.fetched == [base, base + "?page=2", base + "?page=3", other]
     times = site.fetch_times
     assert all(b - a >= 1.99 for a, b in zip(times, times[1:])), times
+
+
+async def test_spec_addon_216_i4_spacing_and_lock_are_the_job_hosts_when_page_one_moves(
+    site,
+):
+    job_host = _host("job-host-short")
+    page_host = _host("job-host-article")
+    job = job_host + "/s/1"
+    base = page_host + "/articles/100"
+    other = job_host + "/s/2"
+    site.add(job, Page(P1, final=base, links=("?page=2",)))
+    site.add(base + "?page=2", Page(P2, links=("?page=3",)))
+    site.add(base + "?page=3", Page(P3))
+    site.add(other, Page(text("Another article.")))
+    await site.calibrate()
+
+    first = site.insert_job(job)
+    second = site.insert_job(other)
+    w = site.worker()
+    await w.enqueue(first)
+    w.start()
+    try:
+        for _ in range(100):
+            if site.fetched:
+                break
+            await asyncio.sleep(0.02)
+        await w.enqueue(second)
+        await site.wait_done([first, second], timeout=25)
+    finally:
+        await w.stop()
+
+    assert site.fetched == [job, base + "?page=2", base + "?page=3", other]
+    times = site.fetch_times
+    assert all(b - a >= 1.99 for a, b in zip(times, times[1:])), times
+    assert_published(site, site.run_of(first), [P1, P2, P3], pages=3)
 
 
 # ---------------------------------------------------------------------------
