@@ -1,4 +1,4 @@
-"""Which URLs a clip of an X post requests, with which user agent, in which
+"""SPEC-ADDON-224: which URLs a clip of an X post requests, with which user agent, in which
 order, and what a failed request does.
 
 The real worker runs with a fake ``fetch_html`` that records every request
