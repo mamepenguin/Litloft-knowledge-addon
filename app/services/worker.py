@@ -39,6 +39,7 @@ from app.credentials import CallerCredential
 from app.models import ClipJob
 from app.services.extractor import ExtractedArticle, extract_article
 from app.services.extractors import REGISTRY
+from app.services.extractors.base import PageRejected
 from app.services.fetcher import (
     BlockedURL,
     FetchError,
@@ -203,11 +204,28 @@ class ClipWorker:
             return
 
         host = _extract_host(task.url)
+        extractor = next(
+            (candidate for candidate in REGISTRY if candidate.matches(task.url)),
+            None,
+        )
         async with self._host_locks[host]:
             await self._politeness_wait(host)
             started_at = time.monotonic()
+            target = task.url
+            if extractor is not None:
+                fetch_target = getattr(extractor, "fetch_url", None)
+                if fetch_target is not None:
+                    target = fetch_target(task.url)
+            user_agent = (
+                getattr(extractor, "user_agent", None)
+                if extractor is not None
+                else None
+            )
             try:
-                result = await fetch_html(task.url)
+                if user_agent is None:
+                    result = await fetch_html(target)
+                else:
+                    result = await fetch_html(target, user_agent=user_agent)
             except BlockedURL as e:
                 await self._fail(task, f"blocked: {e}", permanent=True)
                 return
@@ -217,7 +235,65 @@ class ClipWorker:
 
             try:
                 page_html = decode_body(result.body, result.content_type)
-                article = extract_article(page_html, task.url)
+            except Exception as e:
+                await self._fail(task, f"extract: {e}", permanent=True)
+                return
+
+            uses_pages = extractor is not None and getattr(
+                extractor, "supports_pages", False
+            )
+            photo_pages: list[str] = []
+            if uses_pages:
+                documents = [page_html]
+                last_url = target
+                next_url = getattr(extractor, "next_url", None)
+                while next_url is not None:
+                    try:
+                        following = next_url(task.url, documents)
+                    except PageRejected as e:
+                        logger.warning(
+                            "clip fetch failed url=%s error=%s", last_url, e
+                        )
+                        await self._retry_or_fail(task, f"fetch: {e}")
+                        return
+                    if following is None:
+                        break
+                    last_url = following
+                    await self._politeness_wait(host)
+                    try:
+                        if user_agent is None:
+                            photo_result = await fetch_html(following)
+                        else:
+                            photo_result = await fetch_html(
+                                following, user_agent=user_agent
+                            )
+                    except BlockedURL as e:
+                        await self._fail(task, f"blocked: {e}", permanent=True)
+                        return
+                    except FetchError as e:
+                        logger.warning(
+                            "clip fetch failed url=%s error=%s", following, e
+                        )
+                        await self._retry_or_fail(task, f"fetch: {e}")
+                        return
+                    try:
+                        photo_html = decode_body(
+                            photo_result.body, photo_result.content_type
+                        )
+                    except Exception as e:
+                        logger.warning(
+                            "clip fetch failed url=%s error=%s", following, e
+                        )
+                        await self._retry_or_fail(task, f"fetch: {e}")
+                        return
+                    photo_pages.append(photo_html)
+                    documents.append(photo_html)
+
+            try:
+                if uses_pages:
+                    article = extract_article(page_html, task.url, pages=photo_pages)
+                else:
+                    article = extract_article(page_html, task.url)
             except Exception as e:  # extractor failures are not transient
                 await self._fail(task, f"extract: {e}", permanent=True)
                 return

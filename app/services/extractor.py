@@ -16,11 +16,13 @@ raises, because "too big" is a distinct failure from "found nothing".
 from __future__ import annotations
 
 import logging
+from typing import Sequence
 
 from app.services.extractors import REGISTRY
 from app.services.extractors.base import (
     MIN_BODY_BYTES,
     ExtractedArticle,
+    NoReadablePost,
     body_bytes,
 )
 from app.services.extractors.generic import (
@@ -35,19 +37,31 @@ logger = logging.getLogger(__name__)
 __all__ = ["ExtractedArticle", "extract_article", "sanitize_pasted_html"]
 
 
-def extract_article(html: str, url: str | None = None) -> ExtractedArticle:
+def extract_article(
+    html: str,
+    url: str | None = None,
+    pages: Sequence[str] | None = None,
+) -> ExtractedArticle:
     """Extract an article body via site-specific or generic extractors.
 
     Title preference: whichever generic pass produced the longer body
     wins its own title too. If only one returned anything, its title is
     used. If neither did, the result is ``title=None`` with empty
     markdown.
+
+    ``pages`` are the documents fetched after ``html`` for a fetched page;
+    ``None`` leaves the call on the pasted-HTML path.
     """
+    fetched = pages is not None
     for extractor in REGISTRY:
         if not extractor.matches(url):
             continue
+        uses_pages = fetched and getattr(extractor, "supports_pages", False)
         try:
-            article = extractor.extract(html, url or "")
+            if uses_pages:
+                article = extractor.extract(html, url or "", pages=list(pages or ()))
+            else:
+                article = extractor.extract(html, url or "")
         except Exception:
             # A site's DOM can change without notice. Degrading to the
             # generic pipeline is always better than failing the clip,
@@ -59,6 +73,12 @@ def extract_article(html: str, url: str | None = None) -> ExtractedArticle:
                 url,
                 exc_info=True,
             )
+            if uses_pages and getattr(extractor, "unreadable_on_error", False):
+                return ExtractedArticle(title=None, markdown="")
+            article = None
+        if isinstance(article, NoReadablePost):
+            if fetched:
+                return ExtractedArticle(title=None, markdown="")
             article = None
         if article is not None:
             if article.vouched and article.markdown.strip():

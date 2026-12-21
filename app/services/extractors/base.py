@@ -44,8 +44,21 @@ class ExtractedArticle:
     missing_page_url: Optional[str] = None
 
 
+class NoReadablePost:
+    """A site extractor recognised the page but found no readable post."""
+
+
+class PageRejected(Exception):
+    """A page fetched for a site extractor failed the extractor's checks."""
+
+
 class SiteExtractor(Protocol):
-    """A site-specific extraction path. See the module docstring."""
+    """A site-specific extraction path. See the module docstring.
+
+    A site extractor may additionally declare ``user_agent``, ``fetch_url``
+    and ``next_url``, and return ``NoReadablePost`` for a fetched page it
+    recognises but cannot read.
+    """
 
     def matches(self, url: str | None) -> bool: ...
 
