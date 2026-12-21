@@ -1,4 +1,4 @@
-"""What a Web Clip of an X post writes, and when it fails instead.
+"""SPEC-ADDON-223 and SPEC-ADDON-225: what a Web Clip of an X post writes, and when it fails instead.
 
 Every test runs the real worker, extractor and publisher against fixtures
 measured on 2026-12-21 (``tests/x_pages.py`` says which pages are synthetic).
